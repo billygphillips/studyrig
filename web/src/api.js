@@ -19,7 +19,7 @@ export const OLDER_VERSION_CODE = 'session_from_older_version'
 const RETRYABLE_STATUSES = [502, 503, 504]
 
 export class ApiError extends Error {
-  constructor(message, { status = 0, network = false, code = null } = {}) {
+  constructor(message, { status = 0, network = false, code = null, retryAfterMs = null } = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
@@ -27,6 +27,8 @@ export class ApiError extends Error {
     // A stable error code from the API (body field `code`), for logic that must not depend
     // on the wording of the message. Null when the API sent none.
     this.code = code
+    // How long the server asked us to wait (Retry-After header), in ms; null when it sent none.
+    this.retryAfterMs = retryAfterMs
   }
 }
 
@@ -75,7 +77,31 @@ export function messageFromResponse(status, body) {
 
 export const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// The longest we wait on a server's Retry-After before trying again: a busy read usually clears
+// in a moment, so the page should not sit loading for the server's full hint.
+export const MAX_RETRY_AFTER_MS = 2000
+
+// Seconds in a Retry-After header, as milliseconds. Null when the header is absent or is
+// anything but whole seconds (an HTTP date, for example): the caller then uses its own delays.
+export function retryAfterMs(response) {
+  const raw = response.headers?.get?.('retry-after')?.trim()
+  return raw && /^\d+$/.test(raw) ? Number(raw) * 1000 : null
+}
+
+// A wait that ends early, with an AbortError, when the page that asked has gone away.
+const wait = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'))
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 
 // Everything is injectable so the tests can use a fake fetch and storage.
 export function createApiClient({
@@ -134,6 +160,7 @@ export function createApiClient({
       throw new ApiError(messageFromResponse(response.status, parsed), {
         status: response.status,
         code: typeof parsed?.code === 'string' ? parsed.code : null,
+        retryAfterMs: retryAfterMs(response),
       })
     }
     return parsed
@@ -149,7 +176,13 @@ export function createApiClient({
         const temporary =
           error instanceof ApiError && (error.network || RETRYABLE_STATUSES.includes(error.status))
         if (!temporary || attempt >= retryDelaysMs.length) throw error
-        await wait(retryDelaysMs[attempt])
+        // A busy or failing server (502, 503, 504) may say when to come back (Retry-After); wait that long, up to a cap.
+        const asked = error.retryAfterMs
+        const delay =
+          asked === null || asked === undefined
+            ? retryDelaysMs[attempt]
+            : Math.min(asked, MAX_RETRY_AFTER_MS)
+        await wait(delay, options?.signal)
         attempt += 1
       }
     }
