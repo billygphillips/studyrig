@@ -8,14 +8,29 @@ export default function useStudyFetch(load, onUnauthorized) {
   useEffect(() => {
     const controller = new AbortController()
     setState({ status: 'loading', data: null, code: null })
-    load({ signal: controller.signal })
-      .then((data) => setState({ status: 'ready', data, code: null }))
-      .catch((error) => {
-        if (error.name === 'AbortError') return
-        if (error instanceof ApiError && error.status === 401) onUnauthorized()
-        else setState({ status: 'error', data: null, code: error.status ?? null })
-      })
-    return () => controller.abort()
+    // The request starts one tick later. React's development mode (StrictMode) mounts a page,
+    // unmounts it and mounts it again at once; without this, the first mount's request would
+    // reach the server and the second would be refused by its one-at-a-time guard (a 503 in
+    // the console). Cleanup in that same tick cancels the timer, so only one request is sent.
+    // Aborting also stops a request for a page the user has already left.
+    let started = false
+    const timer = setTimeout(() => {
+      started = true
+      run()
+    }, 0)
+    function run() {
+      load({ signal: controller.signal })
+        .then((data) => setState({ status: 'ready', data, code: null }))
+        .catch((error) => {
+          if (error.name === 'AbortError') return
+          if (error instanceof ApiError && error.status === 401) onUnauthorized()
+          else setState({ status: 'error', data: null, code: error.status ?? null })
+        })
+    }
+    return () => {
+      clearTimeout(timer)
+      if (started) controller.abort()
+    }
   }, [load, onUnauthorized])
   return state
 }

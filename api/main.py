@@ -102,7 +102,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
         # So the dashboard can read the name of the export file.
-        expose_headers=["Content-Disposition"],
+        expose_headers=["Content-Disposition", "Retry-After"],
     )
 
     @app.get("/health")
