@@ -5,9 +5,11 @@ import { expect, test } from '@playwright/test'
 // for Retry-After and asks again. The refusal is stubbed here; the API's own 503 is tested in
 // tests/test_api_dashboard.py.
 test('Data: a 503 with Retry-After is retried and the page shows the data', async ({ page }) => {
+  const times = []
   let calls = 0
   await page.route('**/api/studies/strategy_demo/data', (route) => {
     calls += 1
+    times.push(Date.now())
     if (calls === 1) {
       return route.fulfill({
         status: 503,
@@ -25,6 +27,8 @@ test('Data: a 503 with Retry-After is retried and the page shows the data', asyn
   await expect(page.locator('section[aria-labelledby="data-sessions"]')).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(calls).toBe(2)
+  // Retry-After: 1 was honoured (the default first delay is 500 ms).
+  expect(times[1] - times[0]).toBeGreaterThanOrEqual(900)
 })
 
 test('the dashboard pages log no console errors', async ({ page }) => {

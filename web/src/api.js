@@ -77,14 +77,15 @@ export function messageFromResponse(status, body) {
 
 export const NETWORK_MESSAGE = 'Could not reach the server. Check your connection and try again.'
 
-// The longest we wait on a server's Retry-After before trying again: a read that is busy
-// should not leave the page loading for long.
-export const MAX_RETRY_AFTER_MS = 5000
+// The longest we wait on a server's Retry-After before trying again: a busy read usually clears
+// in a moment, so the page should not sit loading for the server's full hint.
+export const MAX_RETRY_AFTER_MS = 2000
 
-// Seconds in a Retry-After header, as milliseconds (null when absent or not a plain number).
-function retryAfterMs(response) {
-  const seconds = Number(response.headers?.get?.('retry-after'))
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : null
+// Seconds in a Retry-After header, as milliseconds. Null when the header is absent or is
+// anything but whole seconds (an HTTP date, for example): the caller then uses its own delays.
+export function retryAfterMs(response) {
+  const raw = response.headers?.get?.('retry-after')?.trim()
+  return raw && /^\d+$/.test(raw) ? Number(raw) * 1000 : null
 }
 
 // A wait that ends early, with an AbortError, when the page that asked has gone away.
@@ -175,7 +176,7 @@ export function createApiClient({
         const temporary =
           error instanceof ApiError && (error.network || RETRYABLE_STATUSES.includes(error.status))
         if (!temporary || attempt >= retryDelaysMs.length) throw error
-        // A busy server (503) says when to come back; wait that long, up to a cap.
+        // A busy or failing server (502, 503, 504) may say when to come back (Retry-After); wait that long, up to a cap.
         const asked = error.retryAfterMs
         const delay =
           asked === null || asked === undefined
