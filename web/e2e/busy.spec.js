@@ -31,6 +31,8 @@ test('Data: a 503 with Retry-After is retried and the page shows the data', asyn
   expect(times[1] - times[0]).toBeGreaterThanOrEqual(900)
 })
 
+// A smoke test only: it runs against the production build, which has no StrictMode double mount,
+// so it cannot catch the development-mode 503 (src/dashboard/useStudyFetch.test.js covers that).
 test('the dashboard pages log no console errors', async ({ page }) => {
   const problems = []
   page.on('console', (message) => {
